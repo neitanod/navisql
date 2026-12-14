@@ -2,7 +2,6 @@ package commands
 
 import (
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/neitanod/navisql/internal/config"
@@ -88,10 +87,7 @@ func runShow(opts *showOptions) error {
 	}
 
 	// Initialize link generator
-	linkGen, err := newLinkGenerator()
-	if err != nil {
-		return err
-	}
+	linkGen := newLinkGenerator()
 
 	// Print the record
 	row := result.Rows[0]
@@ -106,10 +102,11 @@ func runShow(opts *showOptions) error {
 		decorator := ""
 		if fk, ok := fkMap[col]; ok && val != nil {
 			// Generate navi link
-			cmd := fmt.Sprintf("navisql show %s %s %s %v %s",
-				opts.connection, fk.RefDatabase, fk.RefTable, val, fk.RefField)
-			linkKey := linkGen.AddLink(cmd)
-			decorator = fmt.Sprintf(" %s[navi %s]%s", output.Yellow, linkKey, output.Normal)
+			linkKey := linkGen.AddCommand("navisql", "show",
+				opts.connection, fk.RefDatabase, fk.RefTable, fmt.Sprintf("%v", val), fk.RefField)
+			if tag := naviTag(linkKey); tag != "" {
+				decorator = " " + tag
+			}
 		}
 
 		fmt.Printf("- %s%s%s: %s%s\n", output.Green, col, output.Normal, valStr, decorator)
@@ -128,70 +125,15 @@ func runShow(opts *showOptions) error {
 			webURL = strings.ReplaceAll(webURL, "{{TABLE}}", opts.table)
 			webURL = strings.ReplaceAll(webURL, "{{ID}}", opts.id)
 
-			linkKey := linkGen.AddLink(webURL)
-			fmt.Printf("  [ Web edit: %s[navi %s]%s %s ]\n",
-				output.Yellow, linkKey, output.Normal, webURL)
+			if tag := naviTag(linkGen.AddURL(webURL)); tag != "" {
+				fmt.Printf("  [ Web edit: %s %s ]\n", tag, webURL)
+			} else {
+				fmt.Printf("  [ Web edit: %s ]\n", webURL)
+			}
 		}
 	}
 
-	// Save links
-	if err := linkGen.Save(); err != nil {
-		fmt.Fprintf(os.Stderr, "Warning: failed to save navi links: %v\n", err)
-	}
-
 	return nil
-}
-
-// linkGenerator manages navi link creation
-type linkGenerator struct {
-	links    []string
-	keyIndex int
-}
-
-func newLinkGenerator() (*linkGenerator, error) {
-	// Ensure navi directory exists
-	if err := config.EnsureNaviDir(); err != nil {
-		return nil, err
-	}
-
-	return &linkGenerator{
-		links:    make([]string, 0),
-		keyIndex: 0,
-	}, nil
-}
-
-func (lg *linkGenerator) AddLink(cmdOrURL string) string {
-	key := lg.nextKey()
-	lg.links = append(lg.links, fmt.Sprintf("navi %s|%s", key, cmdOrURL))
-	return key
-}
-
-func (lg *linkGenerator) nextKey() string {
-	lg.keyIndex++
-	if lg.keyIndex <= 9 {
-		return fmt.Sprintf("%d", lg.keyIndex)
-	}
-	// After 9, use letters a-z
-	letterIndex := lg.keyIndex - 10
-	if letterIndex < 26 {
-		return string(rune('a' + letterIndex))
-	}
-	// Fallback to numbers again
-	return fmt.Sprintf("%d", lg.keyIndex)
-}
-
-func (lg *linkGenerator) Save() error {
-	if len(lg.links) == 0 {
-		return nil
-	}
-
-	linksPath, err := config.GetNaviLinksPath()
-	if err != nil {
-		return err
-	}
-
-	content := strings.Join(lg.links, "\n") + "\n"
-	return os.WriteFile(linksPath, []byte(content), 0644)
 }
 
 func printShowHelp() {
